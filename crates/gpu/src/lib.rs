@@ -299,6 +299,16 @@ fn weak(info: &wgpu::AdapterInfo) -> bool {
             && choice::weak_card(&info.name, gpu_memory(info.vendor, info.device)))
 }
 
+/// Whether the canvas is shown on a GPU by one tap of the composite at every zoom, never by the
+/// averages of several taps a target pixel (see `Average` in canvas.rs): a PowerVR B-Series' Vulkan
+/// (a Moto g56 5G's BXM-8-256, driver 25.1) draws nothing of the canvas through them, the surround
+/// and its grid alone showing, though the layers, the composite and the strokes are right. Zoomed
+/// out the canvas is a little coarser so, and it shows.
+fn shows_canvas_by_one_tap(info: &wgpu::AdapterInfo) -> bool {
+    let name = info.name.to_ascii_lowercase();
+    info.backend == wgpu::Backend::Vulkan && name.contains("powervr") && name.contains("b-series")
+}
+
 /// Of the GPUs `seen` (one backend's), the one to draw with: as [`choose_gpu`] finds best of those
 /// that can show on `surface` (all, without one); none if none can. Where it isn't the graphics
 /// card wgpu takes, why is logged.
@@ -877,6 +887,9 @@ impl Gpu {
         if weak(&info) {
             log::info!("a weak GPU: the frosted glass is blurred from a smaller picture");
         }
+        if shows_canvas_by_one_tap(&info) {
+            log::info!("the canvas is shown by one tap at every zoom on this GPU (a PowerVR B-Series' Vulkan)");
+        }
         let stale = clears_new_textures(&info);
         if starts_stale(&info) {
             log::info!("new textures start stale on this GPU: each is cleared as it is made");
@@ -1195,6 +1208,12 @@ impl Gpu {
     /// Whether the GPU is a weak one (see [`weak`]).
     pub fn is_weak(&self) -> bool {
         WEAK.load(Ordering::Relaxed) || weak(&self.adapter.get_info())
+    }
+
+    /// Whether the canvas is shown by one tap at every zoom on this GPU (see
+    /// [`shows_canvas_by_one_tap`]).
+    pub fn shows_canvas_by_one_tap(&self) -> bool {
+        shows_canvas_by_one_tap(&self.adapter.get_info())
     }
 
     /// The memory of its own the GPU has (a graphics card's), bytes, as the system told it (see

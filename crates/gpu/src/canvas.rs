@@ -2210,6 +2210,12 @@ impl Average {
     }
 }
 
+/// The average the canvas is shown by under `uniform`: the one its zoom asks for, or one tap at
+/// every zoom where the GPU draws nothing of the canvas by the others (`one_tap`).
+fn average_shown(uniform: &DisplayUniform, size: (u32, u32), one_tap: bool) -> Average {
+    if one_tap { Average::One } else { uniform.average(size) }
+}
+
 /// The display's shader with each average's constants as its overrides' own (see [`Average`]),
 /// labelled: for the checks that take a module's overrides as they stand (OpenGL ES's and
 /// Vulkan's), so that they check every pipeline the canvas is shown by.
@@ -4672,6 +4678,8 @@ pub struct Canvas {
     /// it is worked out (see [`BACKDROP_TEXELS`]).
     backdrop: Option<BackdropGpu>,
     backdrop_texels: f32,
+    /// Whether the canvas is shown by one tap at every zoom (see [`Gpu::shows_canvas_by_one_tap`]).
+    one_tap_display: bool,
     /// The thin glass's own scene, where windows are (see [`Canvas::windows_ready`]).
     windows_glass: Option<WindowsGpu>,
     /// Where the composite changed since the glass's scene was drawn (canvas pixels), and how many
@@ -5139,6 +5147,7 @@ impl Canvas {
             next_plane: 0,
             backdrop: None,
             backdrop_texels: if gpu.is_weak() { BACKDROP_TEXELS_WEAK } else { BACKDROP_TEXELS },
+            one_tap_display: gpu.shows_canvas_by_one_tap(),
             windows_glass: None,
             frost_stale: IRect::from_size(width, height),
             frosts: 0,
@@ -14853,7 +14862,7 @@ impl Canvas {
         .looking(target.look)
         .smoothed(&m, (w, h));
         let layouts = (display_pipeline_layout, display_lut_layout);
-        let average = display_uniform.average((self.width, self.height));
+        let average = average_shown(&display_uniform, (self.width, self.height), self.one_tap_display);
         let pipeline = display_pipeline(display, device, kept, display_module, layouts, target, average);
         let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
@@ -15372,7 +15381,7 @@ impl Canvas {
         .looking(target.look)
         .smoothed(&m, (w, h));
         let layouts = (display_pipeline_layout, display_lut_layout);
-        let average = display_uniform.average((self.width, self.height));
+        let average = average_shown(&display_uniform, (self.width, self.height), self.one_tap_display);
         let display = display_pipeline(display, device, kept, display_module, layouts, target, average);
         let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
@@ -15488,7 +15497,7 @@ impl Canvas {
             display_module,
             (display_pipeline_layout, display_lut_layout),
             target,
-            display_uniform.average((self.width, self.height)),
+            average_shown(&display_uniform, (self.width, self.height), self.one_tap_display),
         );
         let offset = uniforms.push(&display_uniform);
         let surround = target.surround.map(|c| if srgb { srgb_to_linear(c) } else { c });
