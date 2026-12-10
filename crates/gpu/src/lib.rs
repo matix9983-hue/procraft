@@ -368,6 +368,15 @@ fn crashes_on_vulkan(name: &str) -> bool {
     name.to_ascii_lowercase().contains("powervr rogue")
 }
 
+/// Whether a GPU named `name` starts on OpenGL ES on Android though its Vulkan driver doesn't
+/// crash: a PowerVR B-Series (a Moto g56 5G's BXM-8-256, driver 25.1) draws nothing of the canvas on
+/// Vulkan, the surround and its grid alone showing, though the layers, the composite and the
+/// strokes are right (neither one tap a target pixel nor the averages of several, so not what the
+/// display's shader takes). Vulkan follows OpenGL ES, should it fail to start.
+fn draws_no_canvas_on_vulkan(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("powervr b-series")
+}
+
 /// Whether a Mali GPU named `name`, its Vulkan driver telling its version as `driver` (as
 /// "v1.r38p1-01eac0-mbs2v41_0.0b37…"), loses the app's Vulkan device as a canvas opens: release
 /// r38p1, on Mali-G52 and Mali-G68 tablets and phones alike (Galaxy Tab S9 FE, Tab S10 Lite, A12,
@@ -414,9 +423,10 @@ pub fn vulkan_known_to_lose() -> Option<String> {
 
 /// The backends on Android, best first, for the GPUs Vulkan sees (`vulkan_gpus`, by name): Vulkan,
 /// then OpenGL ES (for a device whose Vulkan is missing or fails); the other way round for a GPU
-/// whose Vulkan driver is known to crash (see [`crashes_on_vulkan`]).
+/// whose Vulkan driver is known to crash (see [`crashes_on_vulkan`]) or to draw nothing of the canvas
+/// (see [`draws_no_canvas_on_vulkan`]).
 fn android_backends(vulkan_gpus: &[String]) -> Vec<wgpu::Backends> {
-    if vulkan_gpus.iter().any(|name| crashes_on_vulkan(name)) {
+    if vulkan_gpus.iter().any(|name| crashes_on_vulkan(name) || draws_no_canvas_on_vulkan(name)) {
         vec![wgpu::Backends::GL, wgpu::Backends::VULKAN]
     } else {
         vec![wgpu::Backends::VULKAN, wgpu::Backends::GL]
@@ -519,6 +529,9 @@ fn vulkan_gpus() -> &'static [VulkanGpu] {
             .collect();
         if let Some(g) = seen.iter().find(|g| crashes_on_vulkan(&g.name)) {
             log::info!("{}: its Vulkan driver is known to crash, so OpenGL ES first", g.name);
+        }
+        if let Some(g) = seen.iter().find(|g| draws_no_canvas_on_vulkan(&g.name)) {
+            log::info!("{}: its Vulkan driver is known to draw nothing of the canvas, so OpenGL ES first", g.name);
         }
         seen
     })
@@ -1358,8 +1371,10 @@ mod tests {
     fn opengl_is_the_last_backend_tried() {
         if std::env::var_os("WGPU_BACKEND").is_none() {
             let backends = super::Gpu::backends();
-            let first =
-                cfg!(target_os = "android") && super::vulkan_gpus().iter().any(|g| super::crashes_on_vulkan(&g.name));
+            let first = cfg!(target_os = "android")
+                && super::vulkan_gpus()
+                    .iter()
+                    .any(|g| super::crashes_on_vulkan(&g.name) || super::draws_no_canvas_on_vulkan(&g.name));
             assert_eq!(if first { backends.first() } else { backends.last() }, Some(&wgpu::Backends::GL));
         }
     }
@@ -1383,7 +1398,6 @@ mod tests {
             assert_eq!(android_backends(&names(&[rogue])), [Backends::GL, Backends::VULKAN], "{rogue}");
         }
         for other in [
-            "PowerVR B-Series BXM-8-256",
             "Adreno (TM) 750",
             "Adreno (TM) 610",
             "Mali-G57 MC2",
@@ -1394,6 +1408,18 @@ mod tests {
         }
         // Vulkan seeing no GPU at all: Vulkan first still (it fails soft, and OpenGL ES follows)
         assert_eq!(android_backends(&[]), [Backends::VULKAN, Backends::GL]);
+    }
+
+    /// A PowerVR B-Series' Vulkan draws nothing of the canvas (a Moto g56 5G's BXM-8-256), so it
+    /// starts on OpenGL ES, Vulkan after it.
+    #[test]
+    fn powervr_b_series_gpus_start_on_opengl_es() {
+        use super::android_backends;
+        use wgpu::Backends;
+        assert_eq!(
+            android_backends(&["PowerVR B-Series BXM-8-256".to_owned()]),
+            [Backends::GL, Backends::VULKAN]
+        );
     }
 
     /// The Mali drivers that lose the app's Vulkan device as a canvas opens, by the GPU and driver
